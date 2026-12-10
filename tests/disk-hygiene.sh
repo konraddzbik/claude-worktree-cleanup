@@ -23,7 +23,7 @@ log="$state/disk-hygiene.log"
 pass=0 fail=0
 ok()  { pass=$((pass + 1)); printf '  ok    %s\n' "$1"; }
 bad() { fail=$((fail + 1)); printf '  FAIL  %s\n' "$1"; }
-check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
+check() { if eval "$2"; then ok "$1"; else bad "$1"; return 1; fi; }
 
 # --- fakes --------------------------------------------------------------------------------------
 # Volumes: 64-hex names. Their CreatedAt comes from $FAKE/created.<name>, so tests control it.
@@ -45,7 +45,14 @@ cat >"$root/bin/docker" <<'EOF'
 echo "docker $* [host=${DOCKER_HOST:-} builder=${BUILDX_BUILDER:-}]" >>"$SHIM_LOG"
 case "$1 ${2:-}" in
   "context inspect") cat "$FAKE/context" 2>/dev/null || echo "unix:///var/run/docker.sock" ;;
-  "info "*) [ -f "$FAKE/slow" ] && sleep "$(cat "$FAKE/slow")"; exit 0 ;;
+  "info "*)
+    [ -f "$FAKE/slow" ] && sleep "$(cat "$FAKE/slow")"
+    # gate: block here (max 20 s) until the test removes $FAKE/gate; $FAKE/in-info says we arrived
+    if [ -f "$FAKE/gate" ]; then
+      : >"$FAKE/in-info"; i=0
+      while [ -f "$FAKE/gate" ] && [ $i -lt 200 ]; do sleep 0.1; i=$((i + 1)); done
+    fi
+    exit 0 ;;
   "volume ls") cat "$FAKE/volumes" 2>/dev/null ;;
   "volume inspect") cat "$FAKE/created.$5" 2>/dev/null ;;
   "volume rm") [ -f "$FAKE/rmfail.$3" ] && exit 1; echo "$3" ;;
@@ -85,7 +92,14 @@ created "$STUCK" "2020-01-01T10:00:00Z"
 printf '%s\n' "$OLD" "$ZULU" "$YOUNG" "$AHEAD" "$FUTURE" "$BADDATE" "$EMPTY" "$NOCOLON" named-old >"$FAKE/volumes"
 created named-old "2020-01-01T10:00:00Z"
 
-reset() { rm -rf "$XDG_STATE_HOME" "$SHIM_LOG" "$FAKE/context" "$FAKE/slow" "$FAKE/pgrep_rc" "$FAKE"/rmfail.*; : >"$SHIM_LOG"; }
+reset() { rm -rf "$XDG_STATE_HOME" "$SHIM_LOG" "$FAKE/context" "$FAKE/slow" "$FAKE/gate" "$FAKE/in-info" "$FAKE/pgrep_rc" "$FAKE"/rmfail.*; : >"$SHIM_LOG"; }
+# wait_for FILE: poll up to 10 s for FILE to exist
+wait_for() { i=0; while [ ! -e "$1" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done; }
+# diag: state of the background run, printed when a lock check fails
+diag() {
+  echo "    lock: $(find "$state/lock" 2>&1 | tr '\n' ' ') pid=$(cat "$state/lock/pid" 2>&1)"
+  echo "    log:"; sed 's/^/      /' "$log" 2>/dev/null | tail -n 8
+}
 now() { sh "$hook" --now >"$root/out" 2>&1; }
 dry() { sh "$hook" --dry-run >"$root/out" 2>&1; }
 hook_run() { printf '%s' "${1:-{\"session_id\":\"s\",\"stop_hook_active\":false\}}" | sh "$hook" >"$root/out" 2>"$root/err"; rc=$?; }
@@ -136,18 +150,21 @@ unset DISK_HYGIENE_WARN_FREE_GB DISK_HYGIENE_INTERVAL_MINUTES
 export DISK_HYGIENE_WARN_FREE_GB=0
 
 # --- hook mode: background run, interval, lock ----------------------------------------------------
+# The fake docker holds the background run inside `docker info` until the test opens the gate,
+# so these checks don't depend on how fast the machine schedules the detached process.
 reset
-echo 3 >"$FAKE/slow"
+: >"$FAKE/gate"
 export DISK_HYGIENE_VOLUMES=1
 hook_run
 check "hook returns before maintenance is done (lock still held)" '[ $rc = 0 ] && [ -d "$state/lock" ] && [ ! -s "$root/out" ] && [ ! -s "$root/err" ]'
-i=0; while [ ! -s "$state/lock/pid" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
-check "the background run records its own pid in the lock" 'pid=$(cat "$state/lock/pid" 2>/dev/null) && [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null'
+wait_for "$FAKE/in-info"
+check "the background run is running and owns the lock (pid recorded)" 'pid=$(cat "$state/lock/pid" 2>/dev/null) && [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null' || diag
 hook_run
-check "a second stop while the run is busy: nothing started" '[ "$(grep -c " start " "$log")" = 1 ]'
+check "a second stop while the run is busy: nothing started" '[ "$(grep -c " start " "$log")" = 1 ]' || diag
+rm -f "$FAKE/gate"
 wait_bg
-check "first stop ran maintenance once, then released the lock" '[ "$(grep -c " start " "$log")" = 1 ] && grep -q " done " "$log" && [ ! -d "$state/lock" ]'
-rm -f "$FAKE/slow"; unset DISK_HYGIENE_VOLUMES
+check "first stop ran maintenance once, then released the lock" '[ "$(grep -c " start " "$log")" = 1 ] && grep -q " done " "$log" && [ ! -d "$state/lock" ]' || diag
+unset DISK_HYGIENE_VOLUMES
 hook_run
 check "within the interval: no new run (synchronous: stamp unchanged, no lock)" '[ ! -d "$state/lock" ] && [ "$(grep -c " start " "$log")" = 1 ]'
 export DISK_HYGIENE_INTERVAL_MINUTES=0; hook_run; wait_bg
