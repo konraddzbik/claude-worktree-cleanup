@@ -45,6 +45,9 @@ Requirements: POSIX `sh`, `git`, `awk`, `grep`.
 
 ## Known limitations / roadmap
 
+- **Fresh worktrees look finished:** a worktree created a moment ago, with no new commits yet,
+  has a `HEAD` that is already on `origin/main`, so it is reported as finished and Claude may
+  remove a worktree where work is just starting.
 - **Untracked files:** the check ignores untracked files, but the suggested
   `git worktree remove --force` deletes them. Untracked work in a worktree could be lost.
 - **Stale remote refs:** "on a remote" is judged from local remote-tracking refs, without `git fetch`.
