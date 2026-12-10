@@ -5,8 +5,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$HOME\"/.claude/hooks/worktree-cleanup-check.sh",
-            "timeout": 20
+            "command": "sh \"$HOME/.local/share/worktree-cleanup/worktree-cleanup-check.sh\"",
+            "timeout": 30
           }
         ]
       }

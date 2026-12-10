@@ -1,0 +1,14 @@
+{
+  "name": "worktree-cleanup",
+  "owner": {
+    "name": "Konrad Dzbik"
+  },
+  "description": "Git worktree cleanup hooks for coding agents",
+  "plugins": [
+    {
+      "name": "worktree-cleanup",
+      "source": "./",
+      "description": "Stop hook that keeps Claude from ending its turn while finished git worktrees are still on disk."
+    }
+  ]
+}

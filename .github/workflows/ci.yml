@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        if: runner.os == 'Linux'
+        run: shellcheck hooks/worktree-cleanup-check.sh install.sh tests/run.sh
+      - name: tests (sh)
+        run: sh tests/run.sh
+      - name: tests (dash)
+        if: runner.os == 'Linux'
+        run: dash tests/run.sh
+      - name: JSON files parse
+        run: for f in hooks/hooks.json examples/*.json .claude-plugin/*.json; do jq empty "$f" || exit 1; done
