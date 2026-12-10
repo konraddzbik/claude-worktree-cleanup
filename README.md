@@ -66,15 +66,23 @@ Or from a clone:
 git clone https://github.com/konraddzbik/claude-worktree-cleanup && cd claude-worktree-cleanup
 sh install.sh            # all agents found
 sh install.sh grok       # just one
-sh install.sh --uninstall
+sh install.sh --uninstall          # everything
+sh install.sh --uninstall codex    # one agent; the script stays for the others
+```
+
+To pin a release instead of tracking `main`, use the tag in both places:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/konraddzbik/claude-worktree-cleanup/v1.2.0/install.sh | WORKTREE_CLEANUP_REF=v1.2.0 sh
 ```
 
 The installer:
-- copies the script to `~/.local/share/worktree-cleanup/`,
-- merges the Stop hook into each agent's config with `jq`, keeping all your other settings and writing a `.bak` file first,
+- copies the script to `~/.local/share/worktree-cleanup/`. When piped, it always downloads over HTTPS and never uses files from your current directory. It validates the download before replacing a working install.
+- merges the Stop hook into each agent's config with `jq`, keeping all your other settings and writing a `.bak` file first. It writes through symlinked configs (stow, chezmoi), so the link and file mode stay as they were.
+- refuses to touch a config that isn't valid JSON, and exits with an error instead.
 - is safe to run again, and replaces older installs that lived in `~/.claude/hooks/`.
 
-If `jq` is missing, it prints the snippet for you to paste.
+If `jq` is missing, it prints the snippet for Claude and Codex for you to paste.
 
 ## 🤖 Agent support
 
@@ -94,11 +102,13 @@ flowchart LR
     A([Agent tries to stop]) --> B{Inside a git repo?}
     B -- no --> OK([✅ allow stop])
     B -- yes --> C[For each linked worktree]
-    C --> D{Locked or<br/>directory gone?}
+    C --> D{Locked, gone, or<br/>the agent's own?}
     D -- yes --> SKIP[keep]
     D -- no --> E{git status clean?<br/>tracked + untracked}
     E -- no --> SKIP
-    E -- yes --> F{HEAD on a<br/>remote branch?}
+    E -- yes --> I{Ignored files all<br/>disposable?}
+    I -- no --> SKIP
+    I -- yes --> F{HEAD on a<br/>remote branch?}
     F -- no --> SKIP
     F -- yes --> G{Fresh & untouched<br/>&lt; grace period?}
     G -- yes --> SKIP
@@ -106,27 +116,37 @@ flowchart LR
     FIN --> R([⛔ block stop and list them])
 ```
 
-A worktree is **finished** only when removing it cannot lose anything:
+A worktree is **finished** only when everything in it is either pushed or regenerable:
 
 | Check | Why |
 |---|---|
 | ✅ Not the main worktree, not `locked` | `git worktree lock` is the explicit "keep this" signal |
-| ✅ `git status --porcelain` is empty | No tracked edits and **no untracked files**. Ignored files (`node_modules`, `.venv`) don't count. |
+| ✅ Not the worktree the agent is running in | Removing its own working directory would break the session |
+| ✅ No tracked edits, **no untracked files** | Checked with `--untracked-files=normal`, so a `status.showUntrackedFiles=no` setting can't hide new files |
+| ✅ Every ignored file is **disposable** | `node_modules`, `.venv`, `dist`, `target`, `.next`, `*.log`… may go. An ignored `.env`, local database or `*.local` config keeps the worktree, because `git worktree remove` deletes ignored files without asking |
 | ✅ `HEAD` is on a remote-tracking ref | The commits are pushed, and the branch itself stays |
 | ✅ Not a fresh, untouched worktree | A worktree created a moment ago at `origin/main` isn't finished, it just started |
 
-The agent is told to use plain `git worktree remove` **without `--force`**, so git itself refuses if
-anything changed between the check and the removal.
+The agent is told to use plain `git worktree remove` **without `--force`**, so git refuses if
+tracked or untracked content appeared between the check and the removal.
+
+The hook never takes git's `index.lock` (`GIT_OPTIONAL_LOCKS=0`), so it can't collide with
+another agent committing in a sibling worktree.
 
 ## 🛠️ Manual check
 
 The same script works as a CLI. That's handy in CI, in git aliases, or for agents without hooks:
 
-```sh
-sh ~/.local/share/worktree-cleanup/worktree-cleanup-check.sh --check
-#   /Users/me/code/app-wt/feature-search
-# exit code 1 = something to clean, 0 = all clean
+```console
+$ sh ~/.local/share/worktree-cleanup/worktree-cleanup-check.sh --check
+Finished (safe to remove):
+  /Users/me/code/app-wt/feature-search
+Kept:
+  /Users/me/code/app-wt/payments  (ignored files that may matter: .env)
+  /Users/me/code/app-wt/spike  (HEAD not pushed)
 ```
+
+The exit code is `1` when something is finished, `0` when there's nothing to clean.
 
 ## ⚙️ Configuration
 
@@ -137,16 +157,25 @@ All configuration is done with environment variables, set wherever your agent pi
 | `WORKTREE_CLEANUP_GRACE_MINUTES` | `60` | Untouched worktrees younger than this are left alone. `0` turns the protection off. |
 | `WORKTREE_CLEANUP_FETCH` | `0` | `1` runs `git fetch --all --prune` first, so "pushed" is judged against current remote refs. This is slower and needs the network. |
 | `WORKTREE_CLEANUP_LANG` | `en` | `pl` switches the messages to Polish 🇵🇱 |
+| `WORKTREE_CLEANUP_DISPOSABLE` | *built-in list* | Space-separated names or globs of ignored entries that may be deleted, e.g. `"node_modules dist *.log"`. Replaces the default list. |
 | `WORKTREE_CLEANUP_DISABLE` | `0` | `1` turns the hook off, e.g. for one session |
+| `WORKTREE_CLEANUP_JQ` | `1` | `0` parses the hook input with `sed` even if `jq` is installed |
+
+The hook reports an unchanged list only once per session, so an agent that deliberately kept a
+worktree isn't nagged on every turn. That state lives in
+`${XDG_STATE_HOME:-~/.local/state}/worktree-cleanup` (private, cleaned after 7 days), never in a
+shared `/tmp`.
 
 ## 🧪 Development
 
 ```sh
-sh tests/run.sh        # 20 end-to-end scenarios on throwaway repos
-shellcheck hooks/*.sh install.sh tests/run.sh
+sh tests/run.sh        # hook: end-to-end scenarios on throwaway repos
+sh tests/install.sh    # installer: merge, idempotency, symlinks, uninstall, piped mode (needs jq)
+shellcheck hooks/*.sh install.sh tests/*.sh
 ```
 
-CI runs the tests on Ubuntu (sh + dash) and macOS.
+CI runs everything on Ubuntu (sh + dash) and macOS, with read-only permissions and SHA-pinned actions.
+It also checks that the hook and `plugin.json` versions match.
 
 ```text
 .
@@ -156,7 +185,7 @@ CI runs the tests on Ubuntu (sh + dash) and macOS.
 ├── .claude-plugin/                 # plugin + marketplace manifests
 ├── install.sh                      # Claude / Codex / Grok installer
 ├── examples/                       # manual configs + AGENTS.md snippet
-└── tests/run.sh
+└── tests/                          # run.sh (hook), install.sh (installer)
 ```
 
 ## ⚠️ Known limitations
@@ -165,6 +194,7 @@ CI runs the tests on Ubuntu (sh + dash) and macOS.
 - **"In use"** (a running dev server, another agent in the same worktree) is judged by the agent, not detected by the hook.
 - **Stale remote refs:** "pushed" comes from local remote-tracking refs unless `WORKTREE_CLEANUP_FETCH=1` is set.
 - **Squash-merged and deleted branches:** if the remote branch is gone and the squash commit differs, the worktree no longer looks pushed and is kept. That is safe, but you'll need to remove it yourself.
+- **Disposable is judged by name:** an ignored directory called `build/` or `dist/` is treated as regenerable. If yours holds something precious, set `WORKTREE_CLEANUP_DISPOSABLE`.
 - **Paths containing newlines** are not supported. Spaces are fine.
 
 ## 📄 License

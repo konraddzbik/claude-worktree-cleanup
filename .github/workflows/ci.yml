@@ -5,6 +5,13 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     strategy:
@@ -12,15 +19,26 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: shellcheck
         if: runner.os == 'Linux'
-        run: shellcheck hooks/worktree-cleanup-check.sh install.sh tests/run.sh
-      - name: tests (sh)
+        run: shellcheck hooks/worktree-cleanup-check.sh install.sh tests/run.sh tests/install.sh
+      - name: hook tests (sh)
         run: sh tests/run.sh
-      - name: tests (dash)
+      - name: hook tests (dash)
         if: runner.os == 'Linux'
         run: dash tests/run.sh
+      - name: installer tests
+        run: sh tests/install.sh
       - name: JSON files parse
         run: for f in hooks/hooks.json examples/*.json .claude-plugin/*.json; do jq empty "$f" || exit 1; done
+      - name: versions in sync
+        run: |
+          hook=$(sh hooks/worktree-cleanup-check.sh --version)
+          plugin=$(jq -r .version .claude-plugin/plugin.json)
+          echo "hook=$hook plugin=$plugin"
+          [ "$hook" = "$plugin" ]
