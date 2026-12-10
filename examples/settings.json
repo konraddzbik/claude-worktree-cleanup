@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME\"/.claude/hooks/worktree-cleanup-check.sh",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  }
+}
