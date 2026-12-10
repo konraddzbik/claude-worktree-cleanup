@@ -153,8 +153,12 @@ check "old allow-listed cache removed" '[ ! -e "$st" ]'
 check "recently changed cache kept" '[ -d "$ship" ] && grep -q "changed in the last" "$root/out"'
 
 make_old "$ship"
-ln -s "$(command -v sleep)" "$root/bin/ShipIt"
-"$root/bin/ShipIt" 30 & busy_pid=$!
+# A process whose command line contains "ShipIt": a shell script waiting on a child sleep
+# (a renamed sleep binary is refused by multi-call coreutils such as uutils on Ubuntu).
+printf '#!/bin/sh\ntrap '"'"'kill $! 2>/dev/null; exit 0'"'"' TERM\nsleep 30 & wait\n' >"$root/bin/ShipIt"
+chmod +x "$root/bin/ShipIt"
+"$root/bin/ShipIt" & busy_pid=$!
+sleep 0.2
 reset; now
 check "cache whose owner is running: kept" '[ -d "$ship" ] && grep -q "in use" "$root/out"'
 kill "$busy_pid" 2>/dev/null; wait "$busy_pid" 2>/dev/null; busy_pid=""
