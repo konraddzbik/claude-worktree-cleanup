@@ -7,6 +7,11 @@
             "type": "command",
             "command": "sh \"$HOME/.local/share/worktree-cleanup/worktree-cleanup-check.sh\"",
             "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "sh \"$HOME/.local/share/worktree-cleanup/disk-hygiene.sh\"",
+            "timeout": 10
           }
         ]
       }

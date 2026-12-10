@@ -73,7 +73,7 @@ sh install.sh --uninstall codex    # one agent; the script stays for the others
 To pin a release instead of tracking `main`, use the tag in both places:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/konraddzbik/claude-worktree-cleanup/v1.2.0/install.sh | WORKTREE_CLEANUP_REF=v1.2.0 sh
+curl -fsSL https://raw.githubusercontent.com/konraddzbik/claude-worktree-cleanup/v1.3.0/install.sh | WORKTREE_CLEANUP_REF=v1.3.0 sh
 ```
 
 The installer:
@@ -133,6 +133,64 @@ tracked or untracked content appeared between the check and the removal.
 The hook never takes git's `index.lock` (`GIT_OPTIONAL_LOCKS=0`), so it can't collide with
 another agent committing in a sibling worktree.
 
+## 💾 Disk hygiene (second hook)
+
+Agents also fill the disk in ways no worktree check sees: Docker images and build cache, test
+databases left in anonymous volumes, re-downloaded toolchains. `hooks/disk-hygiene.sh` is a second
+Stop hook, installed next to the worktree hook (skip it with `sh install.sh --no-disk-hygiene`).
+
+It **never blocks the stop** and returns in milliseconds. On each stop it:
+
+1. warns you (a `systemMessage`, not sent to the agent) when free space drops below `DISK_HYGIENE_WARN_FREE_GB`,
+2. at most once per `DISK_HYGIENE_INTERVAL_MINUTES`, starts maintenance **in the background** and logs to
+   `${XDG_STATE_HOME:-~/.local/state}/disk-hygiene/disk-hygiene.log`.
+
+| Action | Default | What it does | Safety rules |
+|---|---|---|---|
+| **trim** | **on** | `fstrim` inside the Colima VM | Deletes nothing. It only gives space Docker already freed back to macOS. Without it, the VM disk file only ever grows. |
+| **volumes** | off | Removes Docker volumes left behind by tests | Only **anonymous** (64-hex name) **and dangling** (no container, running or stopped) **and** older than `DISK_HYGIENE_VOLUME_MIN_AGE_HOURS` (24). Named volumes are never touched. `docker volume rm` without `-f`, so a volume a container picked up meanwhile is refused. |
+| **build-cache** | off | `docker builder prune --filter until=…` | Only unused build cache older than `DISK_HYGIENE_BUILD_CACHE_MIN_AGE_HOURS` (168). Images and containers are not touched. |
+| **caches** | off | Deletes a fixed allow-list of download caches | Only VS Code's update payload (`ShipIt`) and Arduino's `staging` downloads. Each one only when nothing in it changed for `DISK_HYGIENE_CACHE_MIN_AGE_HOURS` (24) and its owner process is not running. Symlinks are not followed, and nothing outside the list is touched. |
+
+Not touched, ever: models (Ollama, LM Studio, MLX, Hugging Face), images, containers, named
+volumes, your files.
+
+See what it would do right now, without changing anything:
+
+```console
+$ DISK_HYGIENE_VOLUMES=1 DISK_HYGIENE_CACHES=1 sh ~/.local/share/worktree-cleanup/disk-hygiene.sh --dry-run
+2026-12-10 13:48:24 start (free: 29 GB, dry-run: 1)
+2026-12-10 13:48:25 would trim the Colima VM disk (non-destructive)
+2026-12-10 13:48:26 would remove volume 1d43ada9376e… (created 2026-12-09T10:35:12+01:00)
+2026-12-10 13:48:26 would remove volume 1e3937cf5545… (created 2026-12-09T10:21:23+01:00)
+...
+2026-12-10 13:48:28 caches: ~/Library/Arduino15/staging changed in the last 24h, kept
+2026-12-10 13:48:28 done (free: 29 -> 29 GB)
+```
+
+`--now` runs the same maintenance in the foreground, for real.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `DISK_HYGIENE_WARN_FREE_GB` | `20` | Warn below this many free GB. `0` turns the warning off. |
+| `DISK_HYGIENE_INTERVAL_MINUTES` | `60` | Minimum time between background runs, shared by all agents and sessions |
+| `DISK_HYGIENE_TRIM` | `1` | `0` turns the Colima trim off |
+| `DISK_HYGIENE_VOLUMES` | `0` | `1` removes old anonymous dangling volumes |
+| `DISK_HYGIENE_VOLUME_MIN_AGE_HOURS` | `24` | Minimum volume age before removal |
+| `DISK_HYGIENE_BUILD_CACHE` | `0` | `1` prunes old unused build cache |
+| `DISK_HYGIENE_BUILD_CACHE_MIN_AGE_HOURS` | `168` | Minimum build cache age |
+| `DISK_HYGIENE_CACHES` | `0` | `1` deletes the allow-listed download caches |
+| `DISK_HYGIENE_CACHE_MIN_AGE_HOURS` | `24` | A cache changed more recently than this is kept |
+| `DISK_HYGIENE_DRY_RUN` | `0` | `1` makes background runs only log what they would delete |
+| `DISK_HYGIENE_LANG` | `en` | `pl` for Polish (falls back to `WORKTREE_CLEANUP_LANG`) |
+| `DISK_HYGIENE_DISABLE` | `0` | `1` turns the hook off |
+
+In Claude Code, set these in the `env` block of `~/.claude/settings.json`, e.g.
+`"env": {"DISK_HYGIENE_VOLUMES": "1", "DISK_HYGIENE_CACHES": "1"}`.
+
+Only one maintenance run happens at a time (a lock in the state dir, stale after 2 hours), and
+the state dir is private and not trusted if it is a symlink.
+
 ## 🛠️ Manual check
 
 The same script works as a CLI. That's handy in CI, in git aliases, or for agents without hooks:
@@ -170,6 +228,7 @@ shared `/tmp`.
 
 ```sh
 sh tests/run.sh        # hook: end-to-end scenarios on throwaway repos
+sh tests/disk-hygiene.sh  # disk-hygiene: fake docker/colima in a throwaway $HOME
 sh tests/install.sh    # installer: merge, idempotency, symlinks, uninstall, piped mode (needs jq)
 shellcheck hooks/*.sh install.sh tests/*.sh
 ```
@@ -180,12 +239,13 @@ It also checks that the hook and `plugin.json` versions match.
 ```text
 .
 ├── hooks/
-│   ├── worktree-cleanup-check.sh   # the hook: one POSIX sh file
+│   ├── worktree-cleanup-check.sh   # the worktree hook: one POSIX sh file
+│   ├── disk-hygiene.sh             # the disk hook: warning, trim, opt-in safe cleanup
 │   └── hooks.json                  # Claude Code plugin hook registration
 ├── .claude-plugin/                 # plugin + marketplace manifests
 ├── install.sh                      # Claude / Codex / Grok installer
 ├── examples/                       # manual configs + AGENTS.md snippet
-└── tests/                          # run.sh (hook), install.sh (installer)
+└── tests/                          # run.sh (hook), disk-hygiene.sh, install.sh (installer)
 ```
 
 ## ⚠️ Known limitations
@@ -196,6 +256,8 @@ It also checks that the hook and `plugin.json` versions match.
 - **Squash-merged and deleted branches:** if the remote branch is gone and the squash commit differs, the worktree no longer looks pushed and is kept. That is safe, but you'll need to remove it yourself.
 - **Disposable is judged by name:** an ignored directory called `build/` or `dist/` is treated as regenerable. If yours holds something precious, set `WORKTREE_CLEANUP_DISPOSABLE`.
 - **Paths containing newlines** are not supported. Spaces are fine.
+- **Disk hygiene trims Colima only.** Docker Desktop reclaims space on its own; plain Lima, OrbStack
+  and Podman machines are not handled yet. The cache allow-list is short on purpose.
 
 ## 📄 License
 

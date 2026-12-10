@@ -30,7 +30,7 @@ set -u
 set -f # no globbing: patterns in DISPOSABLE are matched with case, never expanded
 export GIT_OPTIONAL_LOCKS=0 # never take index.lock in a worktree another agent may be using
 
-VERSION=1.2.0
+VERSION=1.3.0
 GRACE=${WORKTREE_CLEANUP_GRACE_MINUTES:-60}
 LANG_CODE=${WORKTREE_CLEANUP_LANG:-en}
 DISPOSABLE=${WORKTREE_CLEANUP_DISPOSABLE:-"node_modules .pnpm-store bower_components .venv venv __pycache__ .pytest_cache .mypy_cache .ruff_cache .tox .nox dist build out target .next .nuxt .svelte-kit .turbo .parcel-cache .vite .cache coverage .nyc_output .gradle .DS_Store *.pyc *.log *.tsbuildinfo"}

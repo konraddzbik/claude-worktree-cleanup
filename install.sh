@@ -1,6 +1,6 @@
 #!/bin/sh
-# Install the worktree-cleanup Stop hook for Claude Code, Codex CLI and/or Grok Build.
-# Run `sh install.sh --help` for usage.
+# Install the worktree-cleanup Stop hooks (worktree cleanup + disk hygiene) for Claude Code,
+# Codex CLI and/or Grok Build. Run `sh install.sh --help` for usage.
 set -eu
 
 REF=${WORKTREE_CLEANUP_REF:-main}
@@ -9,12 +9,18 @@ DEST_DIR=${XDG_DATA_HOME:-$HOME/.local/share}/worktree-cleanup
 DEST=$DEST_DIR/worktree-cleanup-check.sh
 CMD="sh \"$DEST\""
 TIMEOUT=30
+DH_DEST=$DEST_DIR/disk-hygiene.sh
+DH_CMD="sh \"$DH_DEST\""
+DH_TIMEOUT=10
 
 usage() {
   cat <<'EOF'
-Install the worktree-cleanup Stop hook for Claude Code, Codex CLI and/or Grok Build.
+Install the worktree-cleanup Stop hooks for Claude Code, Codex CLI and/or Grok Build:
+worktree-cleanup-check (finished git worktrees) and disk-hygiene (low-space warning,
+Docker trim, opt-in safe cleanup).
 
   sh install.sh                      every agent found on this machine
+  sh install.sh --no-disk-hygiene    only the worktree hook (removes disk-hygiene if installed)
   sh install.sh claude codex         only these (claude, codex, grok)
   sh install.sh --uninstall          remove it from every agent, and the script
   sh install.sh --uninstall grok     remove it from these agents only
@@ -32,11 +38,13 @@ warn() { printf '\033[33m !\033[0m  %s\n' "$*" >&2; }
 die()  { printf '\033[31m x\033[0m  %s\n' "$*" >&2; exit 1; }
 
 uninstall=0
+disk_hygiene=1
 agents=""
 for a in "$@"; do
   case "$a" in
     claude|codex|grok) agents="$agents $a" ;;
     --uninstall) uninstall=1 ;;
+    --no-disk-hygiene) disk_hygiene=0 ;;
     -h|--help) usage; exit 0 ;;
     *) warn "unknown argument: $a"; usage >&2; exit 64 ;;
   esac
@@ -60,8 +68,8 @@ write_through() {
   rm -f "$1"
 }
 
-# json_merge FILE: drop any earlier worktree-cleanup Stop hook from FILE, then (unless
-# uninstalling) add ours. Keeps every other setting. Fails, leaving FILE untouched, if FILE
+# json_merge FILE: drop any earlier worktree-cleanup / disk-hygiene Stop hook from FILE, then
+# (unless uninstalling) add ours. Keeps every other setting. Fails, leaving FILE untouched, if FILE
 # is not valid JSON.
 json_merge() {
   file=$1
@@ -71,12 +79,13 @@ json_merge() {
     echo '{}' >"$file"
   fi
   tmp=$(mktemp "${TMPDIR:-/tmp}/worktree-cleanup.XXXXXX")
-  if ! jq --arg cmd "$CMD" --argjson t "$TIMEOUT" --argjson add "$((1 - uninstall))" '
+  if ! jq --argjson ours "$(our_hooks)" --argjson add "$((1 - uninstall))" '
     .hooks = (.hooks // {})
     | .hooks.Stop = ([(.hooks.Stop // [])[]
-        | .hooks = [(.hooks // [])[] | select((.command // "") | contains("worktree-cleanup-check") | not)]
+        | .hooks = [(.hooks // [])[] | select((.command // "")
+            | (contains("worktree-cleanup-check") or contains("disk-hygiene")) | not)]
         | select((.hooks | length) > 0)]
-      + (if $add == 1 then [{hooks: [{type: "command", command: $cmd, timeout: $t}]}] else [] end))
+      + (if $add == 1 then [{hooks: $ours}] else [] end))
     | if (.hooks.Stop | length) == 0 then del(.hooks.Stop) else . end
     | if (.hooks | length) == 0 then del(.hooks) else . end
   ' "$file" >"$tmp"; then
@@ -91,51 +100,68 @@ json_merge() {
   note "updated $file (backup: $file.bak)"
 }
 
-# hook_json: the Stop hook config, with $CMD JSON-escaped.
-hook_json() {
-  if have_jq; then
-    jq -n --arg cmd "$CMD" --argjson t "$TIMEOUT" '{hooks: {Stop: [{hooks: [{type: "command", command: $cmd, timeout: $t}]}]}}'
-  else
-    esc=$(printf '%s' "$CMD" | sed 's/\\/\\\\/g; s/"/\\"/g')
-    printf '{\n  "hooks": {\n    "Stop": [\n      { "hooks": [ { "type": "command", "command": "%s", "timeout": %s } ] }\n    ]\n  }\n}\n' "$esc" "$TIMEOUT"
-  fi
+# hook_entry CMD TIMEOUT: one JSON hook object, CMD JSON-escaped without jq.
+hook_entry() {
+  esc=$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')
+  printf '{ "type": "command", "command": "%s", "timeout": %s }' "$esc" "$2"
 }
 
-# Use the hook next to this installer only when it runs from a file. Piped (curl | sh),
-# $0 is the shell and the current directory may be any repo, so always download.
+# our_hooks: JSON array of the hooks we install.
+our_hooks() {
+  printf '[ %s' "$(hook_entry "$CMD" "$TIMEOUT")"
+  [ "$disk_hygiene" = 1 ] && printf ', %s' "$(hook_entry "$DH_CMD" "$DH_TIMEOUT")"
+  printf ' ]'
+}
+
+# hook_json: the full Stop hook config.
+hook_json() {
+  printf '{\n  "hooks": {\n    "Stop": [\n      { "hooks": %s }\n    ]\n  }\n}\n' "$(our_hooks)"
+}
+
+# local_source NAME: the hook next to this installer, only when it runs from a file. Piped
+# (curl | sh), $0 is the shell and the current directory may be any repo, so always download.
 local_source() {
   case $0 in
     install.sh|*/install.sh) ;;
     *) return 1 ;;
   esac
   [ -f "$0" ] || return 1
-  src="$(cd "$(dirname "$0")" && pwd)/hooks/worktree-cleanup-check.sh"
+  src="$(cd "$(dirname "$0")" && pwd)/hooks/$1"
   [ -f "$src" ] && printf '%s' "$src"
+}
+
+install_one() { # NAME DEST
+  tmp="$2.tmp.$$"
+  if src=$(local_source "$1"); then
+    cp "$src" "$tmp"
+  else
+    curl -fsSL --proto '=https' --tlsv1.2 "$REPO_RAW/hooks/$1" -o "$tmp" ||
+      { rm -f "$tmp"; die "download failed: $REPO_RAW/hooks/$1"; }
+  fi
+  # Never replace a working install with a truncated or wrong file.
+  if ! sh -n "$tmp" 2>/dev/null || ! version=$(sh "$tmp" --version 2>/dev/null) || [ -z "$version" ]; then
+    rm -f "$tmp"; die "$1 failed validation; existing install left unchanged"
+  fi
+  chmod 755 "$tmp"
+  mv -f "$tmp" "$2"
+  say "hook script: $2 (v$version)"
 }
 
 install_script() {
   mkdir -p "$DEST_DIR"
-  tmp="$DEST.tmp.$$"
-  if src=$(local_source); then
-    cp "$src" "$tmp"
-  else
-    curl -fsSL --proto '=https' --tlsv1.2 "$REPO_RAW/hooks/worktree-cleanup-check.sh" -o "$tmp" ||
-      { rm -f "$tmp"; die "download failed: $REPO_RAW/hooks/worktree-cleanup-check.sh"; }
+  install_one worktree-cleanup-check.sh "$DEST"
+  if [ "$disk_hygiene" = 1 ]; then
+    install_one disk-hygiene.sh "$DH_DEST"
+  elif [ -f "$DH_DEST" ]; then
+    rm -f "$DH_DEST"; note "removed $DH_DEST (--no-disk-hygiene)"
   fi
-  # Never replace a working install with a truncated or wrong file.
-  if ! sh -n "$tmp" 2>/dev/null || ! version=$(sh "$tmp" --version 2>/dev/null) || [ -z "$version" ]; then
-    rm -f "$tmp"; die "the hook script failed validation; existing install left unchanged"
-  fi
-  chmod 755 "$tmp"
-  mv -f "$tmp" "$DEST"
-  say "hook script: $DEST (v$version)"
 }
 
 configure_json_agent() { # NAME FILE
   if have_jq; then
     json_merge "$2"
   elif [ "$uninstall" = 1 ]; then
-    warn "jq not found: remove the worktree-cleanup Stop hook from $2 by hand"; return 1
+    warn "jq not found: remove the worktree-cleanup and disk-hygiene Stop hooks from $2 by hand"; return 1
   else
     warn "jq not found: add this to $2 by hand:"; hook_json; return 1
   fi

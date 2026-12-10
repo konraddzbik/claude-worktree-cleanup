@@ -8,7 +8,7 @@
     {
       "name": "worktree-cleanup",
       "source": "./",
-      "description": "Stop hook that keeps Claude from ending its turn while finished git worktrees are still on disk."
+      "description": "Stop hooks: clean up finished git worktrees, and keep the disk from silently filling up (Docker trim, opt-in safe cleanup)."
     }
   ]
 }

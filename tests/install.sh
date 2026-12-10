@@ -19,6 +19,8 @@ check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 new_home() {
   H="$root/$1"; mkdir -p "$H/.claude" "$H/.codex" "$H/.grok"
   DEST="$H/.local/share/worktree-cleanup/worktree-cleanup-check.sh"
+  DH="$H/.local/share/worktree-cleanup/disk-hygiene.sh"
+  BOTH="sh \"$DEST\"|sh \"$DH\""
 }
 inst() { HOME=$H sh "$repo/install.sh" "$@" >"$root/out" 2>&1; rc=$?; }
 hook_cmd_is_dest() { jq -e --arg want "sh \"$DEST\"" '.hooks.Stop[0].hooks[0].command == $want' "$1" >/dev/null; }
@@ -31,6 +33,8 @@ new_home fresh
 inst
 check "fresh install exits 0" '[ $rc = 0 ]'
 check "script installed and executable" '[ -x "$DEST" ] && [ "$(sh "$DEST" --version)" = "$(sh "$repo/hooks/worktree-cleanup-check.sh" --version)" ]'
+check "disk-hygiene installed and executable" '[ -x "$DH" ] && [ "$(sh "$DH" --version)" = "$(sh "$repo/hooks/disk-hygiene.sh" --version)" ]'
+check "both hooks registered, worktree hook first" '[ "$(stop_cmds "$H/.claude/settings.json")" = "$BOTH" ]'
 for f in "$H/.claude/settings.json" "$H/.codex/hooks.json" "$H/.grok/hooks/worktree-cleanup.json"; do
   check "valid config: ${f#"$H"/}" "jq -e '.hooks.Stop[0].hooks[0].command | contains(\"worktree-cleanup-check\")' '$f' >/dev/null"
 done
@@ -39,12 +43,12 @@ done
 new_home merge
 mkdir -p "$H/.claude/hooks"; echo old >"$H/.claude/hooks/worktree-cleanup-check.sh"
 cat >"$H/.claude/settings.json" <<'EOF'
-{"theme":"dark","hooks":{"Stop":[{"hooks":[{"type":"command","command":"\"$HOME\"/.claude/hooks/worktree-cleanup-check.sh"},{"type":"command","command":"say done"}]}],"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"x"}]}]}}
+{"theme":"dark","hooks":{"Stop":[{"hooks":[{"type":"command","command":"\"$HOME\"/.claude/hooks/worktree-cleanup-check.sh"},{"type":"command","command":"say done"},{"type":"command","command":"sh /old/disk-hygiene.sh"}]}],"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"x"}]}]}}
 EOF
 inst claude
 s="$H/.claude/settings.json"
 check "other keys kept" '[ "$(jq -r .theme "$s")" = dark ] && [ "$(jq -r ".hooks.PreToolUse[0].hooks[0].command" "$s")" = x ]'
-check "other Stop hook kept, legacy entry replaced" '[ "$(stop_cmds "$s")" = "say done|sh \"$DEST\"" ]'
+check "other Stop hook kept, legacy entries replaced" '[ "$(stop_cmds "$s")" = "say done|$BOTH" ]'
 check "legacy script removed" '[ ! -e "$H/.claude/hooks/worktree-cleanup-check.sh" ]'
 check "backup written" '[ -f "$s.bak" ] && grep -q "say done" "$s.bak"'
 before=$(cat "$s")
@@ -65,7 +69,7 @@ mkdir -p "$root/dotfiles"; echo '{"theme":"light"}' >"$root/dotfiles/settings.js
 ln -s "$root/dotfiles/settings.json" "$H/.claude/settings.json"
 inst claude
 check "symlink kept" '[ -L "$H/.claude/settings.json" ]'
-check "symlink target updated" '[ "$(stop_cmds "$root/dotfiles/settings.json")" = "sh \"$DEST\"" ] && [ "$(jq -r .theme "$root/dotfiles/settings.json")" = light ]'
+check "symlink target updated" '[ "$(stop_cmds "$root/dotfiles/settings.json")" = "$BOTH" ] && [ "$(jq -r .theme "$root/dotfiles/settings.json")" = light ]'
 check "target mode kept (644)" '[ -n "$(find "$root/dotfiles/settings.json" -perm 644)" ]'
 
 # Piped from curl in a directory with a planted hooks/ script: never use it
@@ -84,10 +88,17 @@ echo '{"theme":"dark"}' >"$H/.claude/settings.json"
 inst
 inst --uninstall grok
 check "partial uninstall: grok removed" '[ ! -e "$H/.grok/hooks/worktree-cleanup.json" ]'
-check "partial uninstall: script and claude hook kept" '[ -f "$DEST" ] && [ "$(stop_cmds "$H/.claude/settings.json")" = "sh \"$DEST\"" ]'
+check "partial uninstall: scripts and claude hooks kept" '[ -f "$DEST" ] && [ -f "$DH" ] && [ "$(stop_cmds "$H/.claude/settings.json")" = "$BOTH" ]'
 inst --uninstall
-check "full uninstall: script removed" '[ ! -e "$DEST" ]'
+check "full uninstall: scripts removed" '[ ! -e "$DEST" ] && [ ! -e "$DH" ]'
 check "full uninstall: settings back to original" '[ "$(jq -c . "$H/.claude/settings.json")" = "{\"theme\":\"dark\"}" ] && [ "$(jq -c . "$H/.codex/hooks.json")" = "{}" ]'
+
+# --no-disk-hygiene: only the worktree hook; a previous disk-hygiene install is removed
+new_home nodh
+inst claude
+inst claude --no-disk-hygiene
+check "--no-disk-hygiene: only the worktree hook registered" '[ "$(stop_cmds "$H/.claude/settings.json")" = "sh \"$DEST\"" ]'
+check "--no-disk-hygiene: disk-hygiene script removed" '[ -f "$DEST" ] && [ ! -e "$DH" ]'
 
 new_home nofile
 rm -rf "$H/.codex"

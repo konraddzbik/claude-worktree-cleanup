@@ -1,7 +1,7 @@
 {
   "name": "worktree-cleanup",
-  "version": "1.2.0",
-  "description": "Stop hook that keeps Claude from ending its turn while finished git worktrees are still on disk.",
+  "version": "1.3.0",
+  "description": "Stop hooks for coding agents: clean up finished git worktrees, and keep the disk from silently filling up.",
   "author": {
     "name": "Konrad Dzbik"
   },
@@ -13,6 +13,8 @@
     "worktree",
     "cleanup",
     "hooks",
-    "stop-hook"
+    "stop-hook",
+    "disk-space",
+    "docker"
   ]
 }
