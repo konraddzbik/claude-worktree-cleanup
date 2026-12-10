@@ -1,20 +1,12 @@
 {
   "name": "worktree-cleanup",
   "version": "1.3.0",
-  "description": "Stop hooks for coding agents: clean up finished git worktrees, and keep the disk from silently filling up.",
+  "description": "Stop hook that keeps the agent from ending its turn while finished git worktrees are still on disk.",
   "author": {
     "name": "Konrad Dzbik"
   },
   "homepage": "https://github.com/konraddzbik/claude-worktree-cleanup",
   "repository": "https://github.com/konraddzbik/claude-worktree-cleanup",
   "license": "MIT",
-  "keywords": [
-    "git",
-    "worktree",
-    "cleanup",
-    "hooks",
-    "stop-hook",
-    "disk-space",
-    "docker"
-  ]
+  "keywords": ["git", "worktree", "cleanup", "hooks", "stop-hook"]
 }

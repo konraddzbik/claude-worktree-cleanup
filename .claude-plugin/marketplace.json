@@ -3,12 +3,17 @@
   "owner": {
     "name": "Konrad Dzbik"
   },
-  "description": "Git worktree cleanup hooks for coding agents",
+  "description": "Housekeeping Stop hooks for coding agents",
   "plugins": [
     {
       "name": "worktree-cleanup",
       "source": "./",
-      "description": "Stop hooks: clean up finished git worktrees, and keep the disk from silently filling up (Docker trim, opt-in safe cleanup)."
+      "description": "Stop hook that keeps the agent from ending its turn while finished git worktrees are still on disk."
+    },
+    {
+      "name": "disk-hygiene",
+      "source": "./plugins/disk-hygiene",
+      "description": "Opt-in, non-blocking Stop hook: low-disk warning, Colima trim, and safe cleanup of old anonymous Docker volumes and caches (local Docker only)."
     }
   ]
 }
