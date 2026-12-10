@@ -30,7 +30,7 @@ set -u
 set -f # no globbing: patterns in DISPOSABLE are matched with case, never expanded
 export GIT_OPTIONAL_LOCKS=0 # never take index.lock in a worktree another agent may be using
 
-VERSION=1.2.0
+VERSION=1.3.0
 GRACE=${WORKTREE_CLEANUP_GRACE_MINUTES:-60}
 LANG_CODE=${WORKTREE_CLEANUP_LANG:-en}
 DISPOSABLE=${WORKTREE_CLEANUP_DISPOSABLE:-"node_modules .pnpm-store bower_components .venv venv __pycache__ .pytest_cache .mypy_cache .ruff_cache .tox .nox dist build out target .next .nuxt .svelte-kit .turbo .parcel-cache .vite .cache coverage .nyc_output .gradle .DS_Store *.pyc *.log *.tsbuildinfo"}
@@ -176,6 +176,8 @@ fi
 # in a shared /tmp, and is written with an atomic rename so a planted symlink is replaced,
 # not followed.
 if [ -n "$session" ]; then
+  # Keep in sync with state_ok in plugins/disk-hygiene/hooks/disk-hygiene.sh (both hooks are
+  # installed as standalone files, so the check is copied rather than shared).
   state_dir=${XDG_STATE_HOME:-$HOME/.local/state}/worktree-cleanup
   if (umask 077 && mkdir -p "$state_dir") 2>/dev/null &&
      [ -d "$state_dir" ] && [ ! -L "$state_dir" ] &&

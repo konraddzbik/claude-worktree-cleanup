@@ -1,0 +1,12 @@
+{
+  "name": "disk-hygiene",
+  "version": "1.3.0",
+  "description": "Non-blocking Stop hook: low-disk warning, Colima VM trim, and opt-in safe cleanup of old anonymous Docker volumes, build cache and download caches (local Docker only).",
+  "author": {
+    "name": "Konrad Dzbik"
+  },
+  "homepage": "https://github.com/konraddzbik/claude-worktree-cleanup#-disk-hygiene-separate-opt-in-plugin",
+  "repository": "https://github.com/konraddzbik/claude-worktree-cleanup",
+  "license": "MIT",
+  "keywords": ["disk-space", "docker", "colima", "cleanup", "hooks", "stop-hook"]
+}

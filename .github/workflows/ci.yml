@@ -26,19 +26,23 @@ jobs:
           persist-credentials: false
       - name: shellcheck
         if: runner.os == 'Linux'
-        run: shellcheck hooks/worktree-cleanup-check.sh install.sh tests/run.sh tests/install.sh
-      - name: hook tests (sh)
+        run: shellcheck hooks/*.sh plugins/*/hooks/*.sh install.sh tests/*.sh scripts/*.sh
+      - name: worktree hook tests (sh)
         run: sh tests/run.sh
-      - name: hook tests (dash)
+      - name: worktree hook tests (dash)
         if: runner.os == 'Linux'
         run: dash tests/run.sh
+      - name: disk-hygiene tests (sh)
+        run: sh tests/disk-hygiene.sh
+      - name: disk-hygiene tests (dash)
+        if: runner.os == 'Linux'
+        run: dash tests/disk-hygiene.sh
       - name: installer tests
         run: sh tests/install.sh
       - name: JSON files parse
-        run: for f in hooks/hooks.json examples/*.json .claude-plugin/*.json; do jq empty "$f" || exit 1; done
-      - name: versions in sync
         run: |
-          hook=$(sh hooks/worktree-cleanup-check.sh --version)
-          plugin=$(jq -r .version .claude-plugin/plugin.json)
-          echo "hook=$hook plugin=$plugin"
-          [ "$hook" = "$plugin" ]
+          for f in hooks/hooks.json examples/*.json .claude-plugin/*.json plugins/*/hooks/hooks.json plugins/*/.claude-plugin/*.json; do
+            jq empty "$f" || exit 1
+          done
+      - name: versions in sync
+        run: sh scripts/check-versions.sh

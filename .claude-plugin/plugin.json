@@ -1,18 +1,12 @@
 {
   "name": "worktree-cleanup",
-  "version": "1.2.0",
-  "description": "Stop hook that keeps Claude from ending its turn while finished git worktrees are still on disk.",
+  "version": "1.3.0",
+  "description": "Stop hook that keeps the agent from ending its turn while finished git worktrees are still on disk.",
   "author": {
     "name": "Konrad Dzbik"
   },
   "homepage": "https://github.com/konraddzbik/claude-worktree-cleanup",
   "repository": "https://github.com/konraddzbik/claude-worktree-cleanup",
   "license": "MIT",
-  "keywords": [
-    "git",
-    "worktree",
-    "cleanup",
-    "hooks",
-    "stop-hook"
-  ]
+  "keywords": ["git", "worktree", "cleanup", "hooks", "stop-hook"]
 }
